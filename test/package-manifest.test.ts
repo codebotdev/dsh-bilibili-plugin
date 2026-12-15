@@ -17,6 +17,10 @@ describe('package.json and DSH client bundle contract', () => {
     expect(readFileSync(join(root, 'cordis.patch.yml'), 'utf8')).toContain(`name: '${pkg.name}'`);
   });
 
+  it('requires a DSH release with the new admission API', () => {
+    expect(pkg.engines.dsh).toBe('^0.3.0-rc.2');
+  });
+
   it('declares dsh.client with web platform and necessary injected modules', () => {
     expect(pkg.dsh).toBeDefined();
     expect(pkg.dsh.client).toBeDefined();

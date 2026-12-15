@@ -25,7 +25,7 @@ function lifecycle() {
   const logger = { error: vi.fn(), info: vi.fn(), warn: vi.fn() };
   const ctx = {
     webServer: f.webServer,
-    get: vi.fn((name: string) => name === 'llm' ? f.llm : name === 'connection' ? f.connection : {}),
+    get: vi.fn((name: string) => name === 'llm' ? f.llm : {}),
     effect: vi.fn((fn: () => () => void) => { cleanup = fn(); }),
     inject: vi.fn(), logger: () => logger,
   };
@@ -41,15 +41,13 @@ function lifecycle() {
 }
 
 describe('injected plugin lifecycle (no real services or production apply)', () => {
-  it('requires the host connection and uses its live authentication service', async () => {
-    expect(inject).toContain('connection');
+  it('serves a host-admitted request without looking up Connection again', async () => {
+    expect(inject).toContain('webServer');
+    expect(inject).not.toContain('connection');
     const f = lifecycle(); f.start();
-    f.connection.requestRejection.mockReturnValue(401);
-    expect((await invoke(f.handlers, 'GET', '/auth/status')).status).toBe(401);
-    expect(f.manager.getStatus).not.toHaveBeenCalled();
-    f.connection.requestRejection.mockReturnValue(undefined);
     expect((await invoke(f.handlers, 'GET', '/auth/status')).status).toBe(200);
-    expect(f.ctx.get).toHaveBeenCalledWith('connection');
+    expect(f.manager.getStatus).toHaveBeenCalledOnce();
+    expect(f.ctx.get).not.toHaveBeenCalledWith('connection');
   });
   it('keeps disabled apply inert', () => {
     const f = lifecycle();

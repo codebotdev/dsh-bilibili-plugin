@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { registerBilibiliRoutes } from '../src/http/routes.js';
 import { BiliUserNotFoundError } from '../src/poller/users.js';
-import { defaultConfig, deferred, fixture, invoke, request, response } from './http-fixture.js';
+import { defaultConfig, deferred, fixture, invoke, livePeer, request, response } from './http-fixture.js';
 
 const active: Array<() => void> = [];
 function setup() {
@@ -13,9 +13,18 @@ function setup() {
 afterEach(() => { active.splice(0).forEach(dispose => dispose()); vi.unstubAllGlobals(); });
 
 describe('typed HTTP routes', () => {
-  it.each([401, 403] as const)('protects every exact route and method with host rejection %s before any work', async rejection => {
+  it('accepts a live peer per request and still checks for cross-site requests', async () => {
     const f = setup();
-    f.connection.requestRejection.mockReturnValue(rejection);
+    expect((await invoke(f.handlers, 'GET', '/auth/status')).status).toBe(200);
+    expect((await invoke(f.handlers, 'POST', '/poller/config', { enableAt: false }, 'https://evil.example')).status).toBe(403);
+    expect((await invoke(f.handlers, 'POST', '/poller/config', { enableAt: false }, 'http://127.0.0.1:43120')).status).toBe(200);
+    expect(f.poller.saveConfig).toHaveBeenCalledExactlyOnceWith({ enableAt: false });
+  });
+  it.each([
+    { peer: undefined, status: 503 },
+    { peer: { signal: AbortSignal.abort() }, status: 401 },
+  ])('fails closed on every route and method when the handler has no live host peer ($status)', async ({ peer, status }) => {
+    const f = setup();
     const fetcher = vi.fn(); vi.stubGlobal('fetch', fetcher);
     for (const handler of f.handlers.values()) {
       for (const method of ['GET', 'POST', 'DELETE']) {
@@ -23,11 +32,10 @@ describe('typed HTTP routes', () => {
         req.headers.cookie = 'invalid-cookie';
         const read = vi.spyOn(req, Symbol.asyncIterator);
         const output = response();
-        await handler(req, output.res);
-        expect(output.res.statusCode).toBe(rejection);
+        await handler(req, output.res, peer);
+        expect(output.res.statusCode).toBe(status);
         expect(output.headers['cache-control']).toBe('no-store');
         expect(read).not.toHaveBeenCalled();
-        expect(f.connection.requestRejection).toHaveBeenLastCalledWith(req);
       }
     }
     for (const service of [f.manager, f.poller, f.llm]) {
@@ -37,39 +45,21 @@ describe('typed HTTP routes', () => {
     expect(f.deps.stopPolling).not.toHaveBeenCalled();
     expect(fetcher).not.toHaveBeenCalled();
   });
-  it('rejects unauthenticated non-browser requests without Origin too', async () => {
+  it('rejects requests without an admitted peer even without Origin, and recovers per request', async () => {
     const f = setup();
-    f.connection.requestRejection.mockReturnValue(401);
-    expect((await invoke(f.handlers, 'GET', '/poller/recent-messages')).status).toBe(401);
-    expect((await invoke(f.handlers, 'POST', '/vault/logout')).status).toBe(401);
-    expect(f.poller.getRecentMessages).not.toHaveBeenCalled();
-    expect(f.manager.logout).not.toHaveBeenCalled();
-  });
-  it('fails closed on missing, incompatible, throwing or invalid authentication and recovers per request', async () => {
-    const f = setup();
-    for (const getConnection of [
-      () => undefined,
-      () => ({} as ReturnType<typeof f.deps.getConnection>),
-      () => { throw new Error('private-auth-error'); },
-      () => ({ requestRejection: () => { throw new Error('private-auth-error'); } }),
-      () => ({ requestRejection: () => false } as unknown as ReturnType<typeof f.deps.getConnection>),
-    ]) {
-      f.deps.getConnection = getConnection;
-      const result = await invoke(f.handlers, 'GET', '/auth/status');
-      expect(result.status).toBe(503);
-      expect(result.raw().toString()).not.toContain('private-auth-error');
-    }
+    const output = response();
+    await f.handlers.get('/api/bilibili/auth/status')!(request('GET', '/api/bilibili/auth/status'), output.res);
+    expect(output.res.statusCode).toBe(503);
     expect(f.manager.getStatus).not.toHaveBeenCalled();
-    f.deps.getConnection = () => f.connection;
     expect((await invoke(f.handlers, 'GET', '/auth/status')).status).toBe(200);
-    f.connection.requestRejection.mockReturnValue(401);
-    expect((await invoke(f.handlers, 'GET', '/auth/status')).status).toBe(401);
     expect(f.manager.getStatus).toHaveBeenCalledOnce();
   });
   it('registers exactly one handler for each retained URL and both config methods', async () => {
     const f = setup();
     expect(f.handlers.size).toBe(16);
-    expect(new Set(vi.mocked(f.webServer.register).mock.calls.map(([route]) => route.path)).size).toBe(16);
+    const routes = vi.mocked(f.webServer.register).mock.calls.map(([route]) => route);
+    expect(new Set(routes.map(route => route.path)).size).toBe(16);
+    for (const route of routes) expect(route).toMatchObject({ kind: 'exact', auth: 'required' });
     const read = await invoke(f.handlers, 'GET', '/poller/config');
     expect(read.json()).toMatchObject({ ...defaultConfig, systemPrompt: 'persona', promptFilePath: 'mock/persona.md' });
     expect((await invoke(f.handlers, 'POST', '/poller/config', { enableAt: false })).json()).toMatchObject({ success: true, config: { enableAt: false } });
@@ -95,7 +85,7 @@ describe('typed HTTP routes', () => {
     for (const handler of f.handlers.values()) {
       for (const method of ['GET', 'POST']) {
         const output = response();
-        await handler(request(method, '/', {}, 'https://evil.example'), output.res);
+        await handler(request(method, '/', {}, 'https://evil.example'), output.res, livePeer());
         expect(output.res.statusCode).toBe(403);
       }
     }
@@ -212,7 +202,7 @@ describe('typed HTTP routes', () => {
   it('rejects invalid request JSON without service calls', async () => {
     const f = setup();
     const result = response();
-    await f.handlers.get('/api/bilibili/poller/config')!(request('POST', '/', undefined, undefined, [Buffer.from('{broken')]), result.res);
+    await f.handlers.get('/api/bilibili/poller/config')!(request('POST', '/', undefined, undefined, [Buffer.from('{broken')]), result.res, livePeer());
     expect(result.res.statusCode).toBe(400);
     expect(f.poller.saveConfig).not.toHaveBeenCalled();
   });

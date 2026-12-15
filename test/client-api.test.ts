@@ -105,6 +105,15 @@ describe('typed Bilibili requests (offline fetch)', () => {
     await expect(clearRecentMessages()).rejects.toMatchObject({ kind: 'http', status: code });
   });
 
+  it.each([
+    [401, 'unauthorized', '请先登录 DSH'],
+    [403, 'forbidden', 'DSH 拒绝访问'],
+    [503, 'authentication unavailable', 'HTTP 503'],
+  ] as const)('handles WebServer plain-text HTTP %i before it reaches the plugin', async (status, body, message) => {
+    fetchMock.mockResolvedValue(new Response(body, { status }));
+    await expect(fetchAuthStatus()).rejects.toMatchObject({ kind: 'http', status, message: expect.stringContaining(message) });
+  });
+
   it('rejects explicit business failure on HTTP 200', async () => {
     fetchMock.mockResolvedValue(json({ success: false, error: '记录写入失败' }));
     await expect(clearRecentMessages()).rejects.toMatchObject({ kind: 'business', message: '记录写入失败' });

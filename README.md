@@ -18,7 +18,7 @@
 
 ## 安装
 
-先准备好能正常运行的 DSH 和 Node.js 22 或更新版本。`@deepseek-ai/*` 依赖由 DSH 宿主提供。
+需要 DSH `^0.3.0-rc.2`（从 `0.3.0-rc.2` 起，支持 `0.3.x` 正式版）和 Node.js 22 或更新版本。`@deepseek-ai/*` 依赖由 DSH 宿主提供。
 
 进入你使用的 DSH profile 目录安装。下面以 `web` 为例，桌面端换成自己的 profile 目录：
 
@@ -62,7 +62,7 @@ pnpm add @seiuna/dsh-bilibili-plugin@latest
 
 ## 登录和使用
 
-插件的全部 `/api/bilibili/*` 接口复用 DSH 登录鉴权，需要宿主提供 `connection.requestRejection()`（已核对 DSH 0.2.2-rc.5）。先打开 DSH 启动时提供的带 token 登录链接，设置页面的同源请求会自动携带 DSH 登录 Cookie，无需另设插件密码。未认证请求返回 401，来源校验失败返回 403；鉴权服务缺失或异常时拒绝访问。B站账号解锁与 DSH 访问认证是两件事。
+插件的全部 `/api/bilibili/*` 接口均注册为需要 DSH 认证的 WebServer 路由（`auth: 'required'`），只接受宿主传入的有效认证身份。先打开 DSH 启动时提供的带 token 登录链接，设置页面的同源请求会自动携带 DSH 登录 Cookie，无需另设插件密码。未认证请求返回 401，来源校验失败返回 403；鉴权服务缺失或异常时拒绝访问。B站账号解锁与 DSH 访问认证是两件事。
 
 从旧版本升级后需要完整重启 DSH，才能使后端接口鉴权生效。
 

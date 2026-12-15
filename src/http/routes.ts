@@ -6,7 +6,7 @@ import type { HttpDependencies, HttpHandler } from './contracts.js';
 import { boolean, parsePollerConfig, text, whitelistUser } from './config.js';
 import { assertSameOrigin, errorMessage, HttpError, parseQuery, readBodyJson, requireInteger, sendJson } from './utils.js';
 
-/** Exact webServer routes bypass Connection's /api prefix; authenticate every route here. */
+/** WebServer admits each request before dispatching it to an exact route. */
 export function registerBilibiliRoutes(deps: HttpDependencies): () => void {
   const { manager, poller } = deps;
   const releases: Array<() => void> = [];
@@ -28,20 +28,12 @@ export function registerBilibiliRoutes(deps: HttpDependencies): () => void {
   };
   const register = (path: string, methods: string[], handler: HttpHandler, status = 500, fallback = '请求失败') => {
     releases.push(deps.webServer.register({
-      kind: 'exact', path: `/api/bilibili${path}`,
-      handler: async (req, res) => {
+      kind: 'exact', path: `/api/bilibili${path}`, auth: 'required',
+      handler: async (req, res, peer) => {
         try {
           assertActive();
-          let rejection: 401 | 403 | undefined;
-          try {
-            const connection = deps.getConnection();
-            if (typeof connection?.requestRejection !== 'function') throw new Error('Missing Connection');
-            rejection = connection.requestRejection(req);
-          }
-          catch { throw new HttpError(503, 'DSH 鉴权服务不可用'); }
-          if (rejection === 401) throw new HttpError(401, '请先登录 DSH，重新打开 DSH 启动时提供的登录链接');
-          if (rejection === 403) throw new HttpError(403, 'DSH 拒绝此请求的访问来源');
-          if (rejection !== undefined) throw new HttpError(503, 'DSH 鉴权服务响应无效');
+          if (peer?.signal?.aborted === true) throw new HttpError(401, 'DSH 登录已失效，请重新登录');
+          if (peer?.signal?.aborted !== false) throw new HttpError(503, 'DSH 未提供已认证身份');
           assertSameOrigin(req);
           if (!methods.includes(req.method ?? '')) {
             res.setHeader('allow', methods.join(', '));

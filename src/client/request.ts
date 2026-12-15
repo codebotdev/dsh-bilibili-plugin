@@ -66,8 +66,13 @@ export async function requestJson<T>(path: string, options: JsonRequestOptions<T
   const serverError = isRecord(value) && typeof value.error === 'string' && value.error.trim()
     ? value.error : undefined;
   if (!response.ok) {
+    // WebServer can reject before the plugin can write a JSON response.
+    const detail = response.status === 401 ? '请先登录 DSH，再打开 B站设置'
+      : response.status === 403 ? 'DSH 拒绝访问此接口'
+      : response.status === 404 ? '资源或接口不存在，HTTP 404'
+      : `HTTP ${response.status}`;
     throw new BiliRequestError(
-      serverError || `${label}：${response.status === 404 ? '资源或接口不存在，' : ''}HTTP ${response.status}`,
+      serverError || `${label}：${detail}`,
       'http', response.status,
     );
   }
